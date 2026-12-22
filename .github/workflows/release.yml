@@ -1,0 +1,62 @@
+name: Release builds
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+      - shell: bash
+        run: mkdir dist && cp target/release/hyperx-companion.exe dist/HyperXCompanion.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist, if-no-files-found: error }
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: cargo build --release --locked --target x86_64-apple-darwin --target aarch64-apple-darwin
+      - name: Make the app
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          app=HyperXCompanion.app/Contents
+          mkdir -p $app/MacOS $app/Resources icon.iconset dist
+          lipo -create -output $app/MacOS/hyperx-companion target/*-apple-darwin/release/hyperx-companion
+          sed "s/VERSION/$version/" packaging/macos/Info.plist > $app/Info.plist
+          sips -s format png assets/app.ico --out icon.png
+          for size in 16 32 128 256; do
+            sips -z $size $size icon.png --out icon.iconset/icon_${size}x${size}.png
+          done
+          iconutil -c icns icon.iconset -o $app/Resources/AppIcon.icns
+          cp LICENSE THIRD_PARTY_LICENSES.txt $app/Resources/
+          codesign --force --sign - HyperXCompanion.app
+          ditto -c -k --keepParent HyperXCompanion.app dist/HyperXCompanion-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: dist, if-no-files-found: error }
+
+  linux:
+    # The oldest supported Ubuntu, so the app also starts on older systems.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev
+      - run: cargo build --release --locked
+      - run: |
+          mkdir -p HyperXCompanion dist
+          cp target/release/hyperx-companion 99-hyperx-companion.rules LICENSE THIRD_PARTY_LICENSES.txt HyperXCompanion/
+          tar -czf dist/HyperXCompanion-Linux-x86_64.tar.gz HyperXCompanion
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: dist, if-no-files-found: error }
